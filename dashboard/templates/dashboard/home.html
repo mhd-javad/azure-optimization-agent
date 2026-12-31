@@ -1,0 +1,191 @@
+{% load static dashboard_format %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ title }}</title>
+    <link rel="stylesheet" href="{% static 'dashboard/css/home.css' %}">
+    <script src="{% static 'dashboard/js/home.js' %}" defer></script>
+</head>
+<body>
+<header>
+    <div class="wrap bar">
+        <h1><svg aria-hidden="true" viewBox="0 0 36 36"><rect width="36" height="36" rx="10" fill="#a1efbf"/><path d="M8 25V19M15 25V15M22 25V20M8 14l7-6 7 6 6-6m-5 0h5v5" fill="none" stroke="#104934" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>{{ title }}</h1>
+        <span id="today-date"></span>
+    </div>
+</header>
+<main class="wrap">
+    <div class="intro">
+        <div>
+            <h2>Cost overview</h2>
+            <p><strong class="source">{{ source }}</strong> · {{ row_count }} rows
+            {% if demo %} · Simulated costs only. No live Azure connection.{% endif %}</p>
+        </div>
+        <a class="button" href="#upload"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Upload CSV</a>
+    </div>
+    {% for message in messages %}<p class="decision-note" role="status">{{ message }}</p>{% endfor %}
+    {% if error %}<p class="error" role="alert"><strong>Upload error.</strong> {{ error }} Showing synthetic demo data.</p>{% endif %}
+    <section class="kpis" aria-label="Cost summary">
+        <article><h3>Total cost</h3><strong>{{ total|inr }}</strong><p>{{ daily|length }} days of spending</p></article>
+        <article><h3>Date range</h3><strong class="dates">{{ start|display_date }} <span>→</span> {{ end|display_date }}</strong><p>First to last recorded day</p></article>
+        <article class="saving"><h3>Estimated 30-day saving</h3><strong>{{ saving|inr }}</strong><p>Upper estimate · Human confirmation required</p></article>
+        <article><h3>Next 7 days</h3><strong>{{ forecast.forecast_total_inr|inr }}</strong><p>Forecast by {{ winner }}</p></article>
+    </section>
+
+    <div class="split">
+        <section class="panel">
+            <div class="bar">
+                <h3>Daily cost</h3>
+                <div class="legend"><span>Actual</span><span>Forecast</span></div>
+            </div>
+            <div class="plot">
+                <canvas id="cost-chart" role="img" aria-label="Daily costs in rupees from {{ start|display_date }} to {{ end|display_date }}, followed by seven forecast days"></canvas>
+                <output id="point" hidden></output>
+            </div>
+            {{ daily|json_script:"daily-data" }}
+            {{ forecast.forecast|json_script:"forecast-data" }}
+        </section>
+        <section class="panel">
+            <h3>Cost by service</h3>
+            <table>
+                <thead><tr><th>Service</th><th>Cost</th></tr></thead>
+                <tbody>{% for item in services %}
+                <tr><td>{{ item.service }}</td><td>{{ item.cost_inr|inr }}</td></tr>
+                {% endfor %}</tbody>
+            </table>
+        </section>
+    </div>
+
+    <h2>Recommendations</h2>
+    <p>Review the last 30 days of usage before making changes.</p>
+    <div class="cards">
+        {% for item in idle %}
+        <article>
+            <span class="tag">Potentially idle</span>
+            <h3>{{ item.resource }}</h3>
+            <p>{{ item.service }} · {% if item.average_cpu_percent != None %}{{ item.average_cpu_percent }}% average CPU{% else %}{{ item.days_since_access }} days since access{% endif %}</p>
+            <p>{{ item.reason }}</p>
+            <dl>
+                <dt>30-day cost</dt><dd>{{ item.last_30_day_cost_inr|inr }}</dd>
+                <dt>Estimated saving</dt><dd>{{ item.estimated_30_day_saving_inr|inr }}</dd>
+            </dl>
+            {% if item.latest %}
+            <p class="tag decision-status {{ item.latest.decision }}">{{ item.latest.get_decision_display }} on {{ item.latest.created_at|date:"d-m-Y" }}</p>
+            {% endif %}
+            <p class="record-only">Approval only records your decision. Nothing changes in Azure.</p>
+            <form class="decision-form" method="post" action="{% url 'decide' %}" aria-label="Decision for {{ item.resource }}">
+                {% csrf_token %}
+                <input type="hidden" name="resource" value="{{ item.resource }}">
+                <input type="hidden" name="service" value="{{ item.service }}">
+                <input type="hidden" name="estimated_saving_inr" value="{{ item.estimated_30_day_saving_inr|floatformat:'2u' }}">
+                <input type="hidden" name="reason" value="{{ item.reason }}">
+                <input type="hidden" name="data_source" value="{{ source }}">
+                <button type="submit" name="decision" value="approved">Approve</button>
+                <button type="submit" name="decision" value="rejected" class="reject">Reject</button>
+            </form>
+        </article>
+        {% empty %}<p>No idle resources found.</p>{% endfor %}
+    </div>
+    <div class="split review">
+        <section class="panel">
+            <h3>Database sizing</h3>
+            {% for item in databases %}
+            <div class="database">
+                <span class="tag review-tag">Review only</span>
+                <h4>{{ item.resource }}</h4>
+                <p>{{ item.reason }}</p>
+                <p>{{ item.average_cpu_percent }}% average CPU · {{ item.average_daily_cost_inr|inr }}/day</p>
+                <p>30-day cost <b>{{ item.last_30_day_cost_inr|inr }}</b></p>
+            </div>
+            {% empty %}<p>No oversized databases found.</p>{% endfor %}
+        </section>
+        <section class="panel">
+            <h3>Cost spikes</h3>
+            {% if spikes %}
+            <div class="scroll"><table>
+                <thead><tr><th>Date</th><th>Cost</th><th>Prior 14-day median</th><th>Ratio</th></tr></thead>
+                <tbody>{% for item in spikes %}
+                <tr><td>{{ item.date|display_date }}</td><td>{{ item.cost_inr|inr }}</td><td>{{ item.previous_14_day_median_inr|inr }}</td><td>{% if item.ratio != None %}{{ item.ratio|floatformat:2 }}×{% else %}—{% endif %}</td></tr>
+                {% endfor %}</tbody>
+            </table></div>
+            {% else %}<p>No cost spikes found.</p>{% endif %}
+        </section>
+    </div>
+
+    <section id="audit-log" class="panel" aria-labelledby="audit-heading">
+        <div class="bar">
+            <h2 id="audit-heading">Audit log</h2>
+            <p>Latest 10 decisions across all data sources</p>
+        </div>
+        {% if audit_entries %}
+        <div class="scroll">
+            <table>
+                <thead><tr><th>Date and time (IST)</th><th>Resource</th><th>Decision</th><th>Estimated saving</th><th>Data source</th></tr></thead>
+                <tbody>
+                {% for entry in audit_entries %}
+                <tr>
+                    <td>{{ entry.created_at|date:"d-m-Y H:i:s" }}</td>
+                    <td>{{ entry.resource }}</td>
+                    <td><span class="tag {{ entry.decision }}">{{ entry.get_decision_display }}</span></td>
+                    <td>{{ entry.estimated_saving_inr|inr }}</td>
+                    <td>{{ entry.data_source }}</td>
+                </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}<p>No decisions recorded yet.</p>{% endif %}
+    </section>
+
+    <h2>Forecast</h2>
+    <div class="split review">
+        <section class="panel">
+            <h3>Model comparison</h3>
+            <p>{{ forecast.train_days }} training days · {{ forecast.test_days }} test days</p>
+            <table>
+                <thead><tr><th>Model</th><th>MAE per day</th></tr></thead>
+                <tbody>{% for model, score in scores %}
+                <tr><td>{{ model }} {% if model == winner %}<span class="tag">Winner</span>{% endif %}</td><td>{{ score|inr }}</td></tr>
+                {% endfor %}</tbody>
+            </table>
+            <p>Mean absolute error (MAE) measures the average size of a prediction error. Lower is better.</p>
+        </section>
+        <section class="panel">
+            <h3>Seven-day forecast</h3>
+            <table>
+                <thead><tr><th>Date</th><th>Predicted cost</th></tr></thead>
+                <tbody>{% for item in forecast.forecast %}
+                <tr><td>{{ item.date|display_date }}</td><td>{{ item.cost_inr|inr }}</td></tr>
+                {% endfor %}</tbody>
+                <tfoot><tr><th>Total</th><td>{{ forecast.forecast_total_inr|inr }}</td></tr></tfoot>
+            </table>
+        </section>
+    </div>
+    <section class="panel" id="upload">
+        <h3>Upload a cost CSV</h3>
+        <p id="requirements">Use these six columns with dates in YYYY-MM-DD format. Include at least 30 distinct days. Maximum 2 MB. Files are processed in memory.</p>
+        <code>{{ columns }}</code>
+        <form method="post" enctype="multipart/form-data" action="{% url 'index' %}">
+            {% csrf_token %}
+            <input type="file" name="csv_file" accept=".csv" required aria-label="Cost CSV" aria-describedby="requirements">
+            <button>Analyse CSV</button>
+            <a href="{% url 'index' %}">Back to demo data</a>
+        </form>
+    </section>
+    <section class="panel chat" aria-labelledby="chat-heading">
+        <h3 id="chat-heading">Chat with the Azure Optimization Agent</h3>
+        <p id="chat-note">Chat always uses synthetic demo data, even when the dashboard shows an uploaded CSV.</p>
+        <div id="chat-messages" role="log" aria-label="Chat messages" aria-live="polite">
+            <p id="chat-hint">Try asking “Which resources are idle?” or “What is the next seven-day forecast?”</p>
+        </div>
+        <form id="chat-form" method="post" action="{% url 'chat' %}">
+            {% csrf_token %}
+            <input name="message" type="text" placeholder="Ask about demo costs…" aria-label="Message" aria-describedby="chat-note" required>
+            <button type="submit">Send</button>
+        </form>
+        <p id="chat-status" role="status"></p>
+    </section>
+</main>
+</body>
+</html>
