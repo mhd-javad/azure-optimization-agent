@@ -1,20 +1,24 @@
 import json
+import os
+from uuid import uuid4
 
 import numpy as np
 import pandas as pd
 from django.conf import settings
 from django.contrib import messages
-from django.db.models import Window
+from django.db import transaction
+from django.db.models import Q, Window
 from django.db.models.functions import RowNumber
+from django.forms.models import model_to_dict
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from . import analysis, data
-from .agent import answer_question
+from .agent import HISTORY_LIMIT, answer_question
 from .forecast import forecast_next_7_days
 from .forms import RecommendationDecisionForm
-from .models import RecommendationDecision
+from .models import ChatConversation, RecommendationDecision
 
 
 COLUMNS = ("date", "service", "resource", "cost_inr", "cpu_percent", "days_since_access")
@@ -81,9 +85,15 @@ def _dashboard(df):
     }
 
 
+def _chat_label():
+    # The provider is only known for certain after an answer, unless forced offline.
+    return "Offline" if os.getenv("AGENT_OFFLINE") == "1" else "Groq / Offline"
+
+
 def index(request):
     context = {
         "title": "Azure Optimization Agent",
+        "chat_label": _chat_label(),
         "source": "Synthetic demo data",
         "demo": True,
         "columns": ", ".join(COLUMNS),
@@ -108,23 +118,39 @@ def index(request):
         except FileNotFoundError:
             df = data.generate_demo_data()
         context.update(_dashboard(df))
-    # A card's latest decision may be older than the ten visible log entries.
-    latest = RecommendationDecision.objects.filter(
-        data_source=context["source"],
-        resource__in=[item["resource"] for item in context["idle"]],
-    ).annotate(
-        position=Window(RowNumber(), partition_by="resource", order_by=["-created_at", "-pk"])
-    ).filter(position=1)
-    context["latest_decisions"] = {entry.resource: entry for entry in latest}
+    # Keep every current decision reachable even after it leaves the recent ten.
+    ordering = ["-created_at", "-pk"]
+    ranked = RecommendationDecision.objects.annotate(
+        position=Window(
+            RowNumber(), partition_by=["resource", "data_source"], order_by=ordering
+        ),
+        recency=Window(RowNumber(), order_by=ordering),
+    )
+    rows = list(ranked.filter(Q(recency__lte=10) | Q(position=1)))
+    context["audit_entries"] = rows[:10]
+    context["older_current"] = rows[10:]
+    context["latest_decisions"] = {
+        entry.resource: entry for entry in rows
+        if entry.position == 1 and entry.data_source == context["source"]
+    }
     for item in context["idle"]:
         item["latest"] = context["latest_decisions"].get(item["resource"])
-    context["audit_entries"] = RecommendationDecision.objects.all()[:10]
     return render(request, "dashboard/home.html", context)
 
 
 @require_POST
 def decide(request):
-    form = RecommendationDecisionForm(request.POST)
+    payload = request.POST
+    if "change_id" in payload:
+        # Only copy a current decision. Reuse its stored evidence and insert a new row.
+        previous = RecommendationDecision.objects.filter(
+            resource=payload.get("resource"), data_source=payload.get("data_source")
+        ).first()
+        if previous is None or str(previous.pk) != payload["change_id"]:
+            return JsonResponse({"error": "This decision is out of date. Refresh the audit log."}, status=400)
+        payload = model_to_dict(previous, fields=RecommendationDecisionForm.Meta.fields)
+        payload["decision"] = "rejected" if previous.decision == "approved" else "approved"
+    form = RecommendationDecisionForm(payload)
     if not form.is_valid():
         return JsonResponse({"errors": form.errors}, status=400)
     entry = form.save()
@@ -135,8 +161,55 @@ def decide(request):
     return redirect("index")
 
 
+def _conversations(request):
+    # Use an opaque owner ID instead of storing a session cookie in the chat tables.
+    return ChatConversation.objects.filter(session_key=request.session.get("chat_owner"))
+
+
+def _conversation(request, pk):
+    if not isinstance(pk, (int, str)) or not str(pk).isascii() or not str(pk).isdigit():
+        return None
+    if len(str(pk)) > 19 or int(pk) > 2**63 - 1:
+        return None
+    return _conversations(request).filter(pk=pk).first()
+
+
+def _missing_conversation():
+    return JsonResponse({"error": "Conversation not found."}, status=404)
+
+
+@require_GET
+def chat_history(request):
+    recent = _conversations(request).values("id", "title", "updated_at")[:50]
+    return JsonResponse({"conversations": list(recent)})
+
+
+@require_GET
+def chat_detail(request, pk):
+    thread = _conversation(request, pk)
+    if thread is None:
+        return _missing_conversation()
+    turns = thread.messages.values("role", "content", "mode", "tools_used", "token_count", "created_at")
+    return JsonResponse({"id": thread.pk, "title": thread.title, "messages": list(turns)})
+
+
 @require_POST
+def chat_delete(request, pk):
+    thread = _conversation(request, pk)
+    if thread is None:
+        return _missing_conversation()
+    thread.delete()
+    return JsonResponse({"deleted": True})
+
+
+@require_http_methods(["GET", "POST"])
 def chat(request):
+    if request.method == "GET":
+        return render(request, "dashboard/workspace.html", {
+            "full_chat": True,
+            "title": "Azure Agent",
+            "chat_label": _chat_label(),
+        })
     try:
         payload = json.loads(request.body) if request.content_type == "application/json" else request.POST
     except (ValueError, RecursionError):
@@ -144,7 +217,31 @@ def chat(request):
     message = payload.get("message") if isinstance(payload, dict) else None
     if not isinstance(message, str) or not message.strip():
         return JsonResponse({"error": "Enter a message to ask the agent."}, status=400)
+    message = message.strip()
+    thread = None
+    history = []
+    if payload.get("conversation_id") is not None:
+        thread = _conversation(request, payload["conversation_id"])
+        if thread is None:
+            return _missing_conversation()
+        newest = thread.messages.order_by("-pk").values("role", "content")[:HISTORY_LIMIT]
+        history = list(newest)[::-1]
     try:
-        return JsonResponse(answer_question(message.strip()))
+        result = answer_question(message, history=history)
+        # Keep network waits outside the transaction. Save both turns or neither.
+        with transaction.atomic():
+            if thread is None:
+                owner = request.session.setdefault("chat_owner", uuid4().hex)
+                thread = ChatConversation.objects.create(
+                    session_key=owner, title=" ".join(message.split())[:60].rstrip()
+                )
+            else:
+                thread.save(update_fields=["updated_at"])
+            thread.messages.create(role="user", content=message, mode=result["mode"])
+            thread.messages.create(
+                role="assistant", content=result["answer"], mode=result["mode"],
+                tools_used=result["tools_used"], token_count=result.get("token_count"),
+            )
+        return JsonResponse({**result, "conversation_id": thread.pk})
     except Exception:
         return JsonResponse({"error": "Chat is unavailable. Please try again."}, status=500)

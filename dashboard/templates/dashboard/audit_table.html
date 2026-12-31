@@ -1,0 +1,31 @@
+{% load dashboard_format %}
+<div class="scroll">
+    <table>
+        <thead><tr><th>Date and time (IST)</th><th>Resource</th><th>Decision</th><th>Estimated saving</th><th>Data source</th><th>Action</th></tr></thead>
+        <tbody>
+        {% for entry in entries %}
+        <tr>
+            <td data-label="Date and time (IST)">{{ entry.created_at|date:"d-m-Y H:i:s" }}</td>
+            <td data-label="Resource">{{ entry.resource }}</td>
+            <td data-label="Decision"><span class="tag {{ entry.decision }}">{{ entry.get_decision_display }}</span></td>
+            <td data-label="Estimated saving">{{ entry.estimated_saving_inr|inr }}</td>
+            <td data-label="Data source">{{ entry.data_source }}</td>
+            <td data-label="Action" class="audit-action">
+                {% if entry.position == 1 %}
+                <details>
+                    <summary aria-label="Change decision for {{ entry.resource }} in {{ entry.data_source }}">Change</summary>
+                    <form method="post" action="{% url 'decide' %}" class="change-form">
+                        {% csrf_token %}
+                        <input type="hidden" name="change_id" value="{{ entry.pk }}">
+                        <input type="hidden" name="resource" value="{{ entry.resource }}">
+                        <input type="hidden" name="data_source" value="{{ entry.data_source }}">
+                        <button type="submit">{% if entry.decision == 'approved' %}Change to Rejected{% else %}Change to Approved{% endif %}</button>
+                    </form>
+                </details>
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>

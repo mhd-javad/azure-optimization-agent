@@ -1,6 +1,5 @@
 a2a-sdk==1.4.1
 ag-ui-protocol==1.0.1
-agent-framework==1.29.0
 agent-framework-a2a==1.0.0b261215
 agent-framework-ag-ui==1.9.0
 agent-framework-anthropic==1.0.0b261215
@@ -21,7 +20,6 @@ agent-framework-foundry-hosting==1.0.0rc1
 agent-framework-foundry-hosting-invocations==1.0.0rc1
 agent-framework-foundry-hosting-responses==1.0.0rc2
 agent-framework-foundry-local==1.0.0b261106
-agent-framework-gemini==1.0.0b261112
 agent-framework-github-copilot==2.2.2
 agent-framework-hyperlight==1.0.0b261218
 agent-framework-mem0==1.0.0b261112
@@ -80,7 +78,6 @@ frozenlist==1.8.0
 github-copilot-sdk==1.0.35
 google-api-core==2.46.2
 google-auth==2.63.7
-google-genai==3.12.0
 googleapis-common-protos==1.76.0
 griffelib==2.5.0
 grpcio==1.86.1

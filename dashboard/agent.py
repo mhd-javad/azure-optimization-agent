@@ -1,8 +1,11 @@
 """Read-only chat tools for synthetic Azure demo costs."""
 
 import asyncio
+import json
 import os
 import re
+import time
+from decimal import Decimal
 
 from asgiref.sync import async_to_sync
 from django.conf import settings
@@ -13,13 +16,12 @@ from .forecast import forecast_next_7_days
 from .templatetags.dashboard_format import display_date, inr
 
 
-INSTRUCTIONS = """You are the Azure Optimization Agent. This demo dataset is synthetic.
-For every number about this dataset, call the appropriate tool and use only its
-results. Never invent figures. Savings are upper estimates requiring human
-confirmation that the resource is unused. Oversized databases are for review
-only, with no saving claimed. Answer general Azure and machine learning questions
-normally without tools. Keep answers short and clear. Write dates as DD-MM-YYYY
-and money in Indian rupees (₹)."""
+INSTRUCTIONS = """You are the Azure Optimization Agent. Follow the conversation naturally.
+For every synthetic demo figure call a tool this turn. Use only its exact results,
+never invent numbers or trust history as evidence. Savings are upper estimates
+requiring human confirmation. Database sizing is review only. Answer general
+Azure/ML questions directly. Use ₹, Indian grouping and DD-MM-YYYY. Use short
+headings, bullets or tables when helpful. Stay under 180 words unless asked for detail."""
 
 
 def _dataset(df):
@@ -44,6 +46,7 @@ def get_cost_by_service(df=None):
 def get_idle_resources(df=None):
     """List idle resources and the upper estimate of potential 30-day savings."""
     resources = analysis.find_idle_resources(_dataset(df))
+    resources.sort(key=lambda item: (item["service"] != "Virtual Machines", item["resource"]))
     return {
         "resources": resources,
         "estimated_30_day_saving_inr": round(
@@ -73,17 +76,70 @@ TOOLS = (
     get_oversized_databases, get_cost_spikes, get_forecast,
 )
 
-PROVIDERS = (
-    ("groq", "https://api.groq.com/openai/v1", "openai/gpt-oss-120b"),
-    ("gemini", "https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-3.8-flash"),
-)
+GROQ_URL = "https://api.groq.com/openai/v1"
+HISTORY_LIMIT = 6
 
 
-async def _run_provider(question, df, url, key, model, used):
+def _token_count(response):
+    try:
+        usage = response.usage_details or {}
+        count = usage.get("total_token_count")
+        if count is None:
+            count = usage["input_token_count"] + usage["output_token_count"]
+        return count if isinstance(count, int) and 0 <= count <= 2147483647 else None
+    except Exception:
+        # Usage is optional metadata. A provider-specific accessor can also fail.
+        return None
+
+
+def _transient(error):
+    """Look through framework wrappers without inspecting private error bodies."""
+    seen = set()
+    transient = False
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        status = getattr(error, "status_code", None)
+        if status is None:
+            status = getattr(getattr(error, "response", None), "status_code", None)
+        if isinstance(status, int) and 400 <= status < 500 and status != 408:
+            return False
+        if type(error).__name__ in {"RateLimitError", "AuthenticationError", "QuotaError"}:
+            return False
+        if isinstance(error, TimeoutError) or type(error).__name__ == "APITimeoutError":
+            transient = True
+        if isinstance(status, int) and (status == 408 or 500 <= status < 600):
+            transient = True
+        nested = next((item for item in error.args if isinstance(item, Exception)), None)
+        error = error.__cause__ or nested or error.__context__
+    return transient
+
+
+def _grounded(answer, evidence):
+    """Reject figures absent from the current tool calls, including new currency amounts."""
+    if not evidence:
+        return not re.search(
+            r"₹|\bINR\b|(?:demo|dataset|spend|saving|forecast|costs?|total|idle|spike).*\d",
+            answer, re.I | re.S,
+        )
+
+    def numbers(text):
+        text = re.sub(r"(\d{4})-(\d{2})-(\d{2})", r"\3-\2-\1", text)
+        return {Decimal(n) for n in re.findall(r"\d+(?:\.\d+)?", text.replace(",", ""))}
+
+    available = numbers(" ".join(evidence))
+    # Window lengths are part of the tool definitions. Ignore Markdown list markers.
+    prose = re.sub(r"(?m)^\s*\d+\.\s+", "", answer)
+    prose = re.sub(r"\b(?:7|14|30)[ -]days?\b", "", prose, flags=re.I)
+    return numbers(prose) <= available
+
+
+async def _run_provider(question, df, key, model, used, history):
     # Offline requests never need to initialise a provider SDK.
-    from agent_framework import Agent, tool
+    from agent_framework import Agent, Message, tool
     from agent_framework.openai import OpenAIChatCompletionClient
     from openai import AsyncOpenAI
+
+    evidence = []
 
     def bind(function):
         # Only expose a zero-argument tool. The caller controls the dataset.
@@ -91,12 +147,18 @@ async def _run_provider(question, df, url, key, model, used):
         def invoke():
             result = function(df)
             used.append(function.__name__)
-            return result
+            if function is get_idle_resources:
+                for row in result["resources"]:
+                    row.pop("reason")
+                    row.pop("last_30_day_cost_inr")
+            compact = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+            evidence.append(compact)
+            return compact
 
         return invoke
 
     async with asyncio.timeout(20), AsyncOpenAI(
-        api_key=key, base_url=url, timeout=15, max_retries=0
+        api_key=key, base_url=GROQ_URL, timeout=15, max_retries=0
     ) as sdk:
         client = OpenAIChatCompletionClient(
             model=model, async_client=sdk, instruction_role="system"
@@ -107,34 +169,53 @@ async def _run_provider(question, df, url, key, model, used):
             instructions=INSTRUCTIONS,
             tools=[bind(function) for function in TOOLS],
         ) as agent:
-            response = await agent.run(question)
-            return response.text
+            messages = [Message(turn["role"], [turn["content"]]) for turn in history]
+            messages.append(Message("user", [question]))
+            response = await agent.run(messages)
+            answer = response.text.strip()
+            if not answer or not _grounded(answer, evidence):
+                return "", None
+            if "get_idle_resources" in used and not (
+                "upper estimate" in answer.lower() and "human" in answer.lower()
+            ):
+                answer += "\n\nSavings are upper estimates requiring human confirmation."
+            return answer, _token_count(response)
 
 
-def answer_question(question, df=None):
+def answer_question(question, df=None, history=None):
     """Answer against one dataset, keeping provider credentials out of tool inputs."""
     if os.getenv("AGENT_OFFLINE") != "1":
         load_dotenv(settings.BASE_DIR / ".env", override=False)
+    recent = [
+        {"role": turn["role"], "content": turn["content"][:500]}
+        for turn in (history or [])[-HISTORY_LIMIT:]
+        if turn["role"] in ("user", "assistant")
+    ]
     if os.getenv("AGENT_OFFLINE") == "1":
-        return _offline(question, df)
-
-    for mode, url, default_model in PROVIDERS:
-        key = os.getenv(f"{mode.upper()}_API_KEY", "").strip()
-        if not key:
-            continue
-        model = os.getenv(f"{mode.upper()}_MODEL", "").strip() or default_model
+        return _offline(question, df, recent)
+    key = os.getenv("GROQ_API_KEY", "").strip()
+    if not key:
+        return _offline(question, df, recent)
+    model = os.getenv("GROQ_MODEL", "").strip() or "openai/gpt-oss-120b"
+    for attempt in range(2):
         used = []
         try:
-            answer = async_to_sync(_run_provider)(question, df, url, key, model, used)
-            if answer and answer.strip() and key not in answer:
-                return {"answer": answer.strip(), "mode": mode, "tools_used": used}
-        except Exception:
-            # Provider failures can contain private request details. Never echo them.
-            continue
-    return _offline(question, df)
+            answer, tokens = async_to_sync(_run_provider)(question, df, key, model, used, recent)
+        except Exception as error:
+            if not attempt and _transient(error):
+                time.sleep(0.5)
+                continue
+            break
+        if answer and key not in answer:
+            result = {"answer": answer, "mode": "groq", "tools_used": used}
+            if tokens is not None:
+                result["token_count"] = tokens
+            return result
+        break
+    return _offline(question, df, recent)
 
 
-def _offline(question, df):
+def _offline(question, df, history):
     text = question.casefold()
     used = []
 
@@ -142,7 +223,28 @@ def _offline(question, df):
         used.append(function.__name__)
         return function(df)
 
-    if re.search(r"forecast|predict|next (week|7|seven)|\bmae\b|winning model", text):
+    last_answer = next(
+        (turn["content"].lower() for turn in reversed(history) if turn["role"] == "assistant"), ""
+    )
+    follow_up = re.search(r"\b(first (one|vm|resource)|that (one|vm|resource)|it|the first)\b", text)
+    if follow_up and re.search(r"idle|average cpu|30-day saving|days since access", last_answer):
+        result = run(get_idle_resources)
+        if result["resources"]:
+            item = result["resources"][0]
+            answer = (
+                f"{item['resource']} has an estimated 30-day saving of "
+                f"{inr(item['estimated_30_day_saving_inr'])}. {result['notice']}"
+            )
+        else:
+            answer = "No idle resources found."
+    elif "this project" in text:
+        answer = (
+            "This dashboard analyses synthetic Azure costs, flags idle resources, "
+            "oversized databases and spikes, and compares forecasting methods. "
+            "I use Python tools to answer questions. Decisions are logged locally "
+            "and never change anything in Azure."
+        )
+    elif re.search(r"forecast|predict|next (week|7|seven)|\bmae\b|winning model", text):
         result = run(get_forecast)
         model = result["winner"].replace("_", " ").title()
         error = result["mae_inr"][result["winner"]]

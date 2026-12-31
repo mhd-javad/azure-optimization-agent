@@ -22,7 +22,7 @@ from .analysis import (
     total_cost,
 )
 from .forecast import forecast_next_7_days
-from .models import RecommendationDecision
+from .models import ChatConversation, ChatMessage, RecommendationDecision
 from .templatetags.dashboard_format import inr
 
 
@@ -64,6 +64,14 @@ class UploadTests(TestCase):
     def upload(self, df):
         csv = SimpleUploadedFile("archive.csv", df.to_csv(index=False).encode(), "text/csv")
         return self.client.post("/", {"csv_file": csv})
+
+    def test_custom_picker_starts_without_a_selection(self):
+        page = self.client.get("/")
+        self.assertContains(page, '<label id="drop-zone" for="csv-file">')
+        self.assertContains(page, "Drag your CSV here or click to browse")
+        self.assertContains(page, "CSV only, maximum 2 MB, processed in memory")
+        self.assertContains(page, 'class="visually-hidden" name="csv_file" accept=".csv" required')
+        self.assertContains(page, '<button type="submit" id="analyse-csv" disabled>Analyse CSV</button>')
 
     def test_valid_upload_replaces_demo_for_one_request(self):
         response = self.upload(self.df)
@@ -132,8 +140,52 @@ class DecisionTests(TestCase):
         self.assertContains(page, "Date and time (IST)")
         self.assertContains(page, "01-01-2027 01:45:00")
         self.assertNotContains(page, "Approved on ")
-        self.assertContains(page, 'value="approved"', count=3)
-        self.assertContains(page, 'value="rejected"', count=3)
+        self.assertContains(page, 'value="approved"', count=2)
+        self.assertContains(page, 'value="rejected"', count=2)
+
+    def test_only_undecided_cards_have_buttons(self):
+        self.client.post(self.url, self.payload)
+        html = self.client.get("/").content.decode()
+        decided = html.split("<h3>vm-old-01</h3>", 1)[1].split("</article>", 1)[0]
+        self.assertIn('class="tag decision-status approved">Approved on ', decided)
+        self.assertNotIn("<form", decided)
+        undecided = html.split("<h3>vm-test-01</h3>", 1)[1].split("</article>", 1)[0]
+        self.assertIn(">Approve</button>", undecided)
+        self.assertIn(">Reject</button>", undecided)
+
+    def test_log_change_appends_and_preserves_evidence(self):
+        self.client.post(self.url, self.payload)
+        original = RecommendationDecision.objects.values().get()
+        page = self.client.get("/")
+        self.assertContains(page, "Change to Rejected")
+        self.assertContains(page, f'name="change_id" value="{original["id"]}"')
+        change = {
+            "resource": original["resource"], "data_source": original["data_source"],
+            "change_id": original["id"],
+        }
+        response = self.client.post(self.url, change, follow=True)
+        self.assertRedirects(response, "/")
+        self.assertContains(response, "Decision recorded for vm-old-01: rejected.")
+        self.assertContains(response, "Rejected on ")
+        self.assertContains(response, "Change to Approved", count=1)
+        self.assertNotContains(response, "Change to Rejected")
+        newest, previous = RecommendationDecision.objects.values()
+        self.assertEqual(previous, original)
+        self.assertNotEqual(newest["id"], original["id"])
+        self.assertEqual(newest["decision"], "rejected")
+        for field in ("service", "reason", "resource", "estimated_saving_inr", "data_source"):
+            self.assertEqual(newest[field], original[field])
+        self.assertEqual(self.client.post(self.url, change).status_code, 400)
+        self.assertEqual(RecommendationDecision.objects.count(), 2)
+
+    def test_latest_change_is_scoped_to_resource_and_source(self):
+        self.client.post(self.url, self.payload)
+        self.client.post(self.url, {**self.payload, "data_source": "same-name.csv"})
+        self.client.post(self.url, {**self.payload, "decision": "rejected"})
+        page = self.client.get("/")
+        self.assertContains(page, 'class="change-form"', count=2)
+        self.assertContains(page, "Change to Approved", count=1)
+        self.assertContains(page, "Change to Rejected", count=1)
 
     def test_invalid_inputs_save_nothing(self):
         for changes in [
@@ -170,6 +222,8 @@ class DecisionTests(TestCase):
             self.client.post(self.url, {**self.payload, "resource": f"other-{index}"})
         page = self.client.get("/")
         self.assertContains(page, "Approved on ")
+        self.assertContains(page, "Older decisions still in effect")
+        self.assertContains(page, 'aria-label="Change decision for vm-old-01 in Synthetic demo data"')
         self.assertEqual(
             [entry.resource for entry in page.context["audit_entries"]],
             [f"other-{index}" for index in range(10, 0, -1)],
@@ -355,6 +409,74 @@ class ChatTests(TestCase):
         reply = agent.answer_question("What is the forecast?")
         self.assertIn(inr(forecast_next_7_days(self.df)["forecast_total_inr"]), reply["answer"])
 
+    def test_idle_follow_up(self):
+        question = "Which resources are idle?"
+        first = agent.answer_question(question, self.df)
+        history = [
+            {"role": "user", "content": question},
+            {"role": "assistant", "content": first["answer"]},
+        ]
+        for follow_up in ["Tell me about the first one", "How much could that VM save?"]:
+            result = agent.answer_question(follow_up, self.df, history=history)
+            self.assertIn("vm-old-01", result["answer"])
+            self.assertIn("₹5,321.91", result["answer"])
+            self.assertNotIn("vm-test-01", result["answer"])
+            self.assertIn("human", result["answer"])
+            self.assertEqual(result["tools_used"], ["get_idle_resources"])
+
+    def test_conversation_lifecycle(self):
+        first = self.client.post("/chat/", {"message": "Idle resources?"}).json()
+        pk = first["conversation_id"]
+        self.assertEqual(ChatMessage.objects.count(), 2)
+        second = self.client.post("/chat/", {
+            "message": "The first one?", "conversation_id": pk,
+        }, content_type="application/json").json()
+        self.assertEqual(second["conversation_id"], pk)
+        self.assertIn("₹5,321.91", second["answer"])
+        items = self.client.get("/chat/history/").json()["conversations"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["title"], "Idle resources?")
+        self.assertIn("updated_at", items[0])
+        url = f"/chat/history/{pk}/"
+        turns = self.client.get(url).json()["messages"]
+        self.assertEqual([m["role"] for m in turns], ["user", "assistant"] * 2)
+        self.assertEqual(turns[-1]["tools_used"], ["get_idle_resources"])
+        self.assertEqual(self.client.get(url + "delete/").status_code, 405)
+        self.assertEqual(self.client.post(url + "delete/").status_code, 200)
+        self.assertFalse(ChatConversation.objects.exists())
+        self.assertFalse(ChatMessage.objects.exists())
+        self.assertEqual(self.client.get(url).status_code, 404)
+        self.assertEqual(self.client.post(url + "delete/").status_code, 404)
+        self.assertEqual(self.client.post("/chat/", {"message": "hi", "conversation_id": pk}).status_code, 404)
+
+    def test_session_isolation_and_delete_csrf(self):
+        pk = self.client.post("/chat/", {"message": "hello"}).json()["conversation_id"]
+        url = f"/chat/history/{pk}/"
+        other = Client()
+        self.assertEqual(other.get("/chat/history/").json()["conversations"], [])
+        self.assertEqual(other.get(url).status_code, 404)
+        self.assertEqual(other.post(url + "delete/").status_code, 404)
+        self.assertEqual(other.post("/chat/", {"message": "hey", "conversation_id": pk}).status_code, 404)
+        self.assertEqual(Client(enforce_csrf_checks=True).post(url + "delete/").status_code, 403)
+        self.assertTrue(ChatConversation.objects.filter(pk=pk).exists())
+
+    def test_html_is_stored_and_returned_as_text(self):
+        text = "<script>alert(1)</script>" + " hey" * 12
+        pk = self.client.post("/chat/", {"message": text}).json()["conversation_id"]
+        self.assertEqual(ChatMessage.objects.get(role="user").content, text)
+        self.assertEqual(ChatConversation.objects.get().title, text[:60].rstrip())
+        detail = self.client.get(f"/chat/history/{pk}/")
+        self.assertEqual(detail.json()["messages"][0]["content"], text)
+        self.assertNotContains(self.client.get("/"), "<script>alert(1)</script>")
+
+    @patch("dashboard.views.answer_question", return_value={
+        "answer": "Hello!", "mode": "groq", "tools_used": [], "token_count": 43,
+    })
+    def test_token_count_saved(self, fake):
+        reply = self.client.post("/chat/", {"message": "Hello"}).json()
+        self.assertEqual(reply["token_count"], 43)
+        self.assertEqual(ChatMessage.objects.get(role="assistant").token_count, 43)
+
     def test_spikes(self):
         reply = agent.answer_question("List the spikes")
         self.assertIn("01-12-2026", reply["answer"])
@@ -383,8 +505,32 @@ class ChatTests(TestCase):
             self.assertEqual(result["tools_used"], ["get_total_cost"])
             self.assertIn(inr(total_cost(self.df)), result["answer"])
 
-    def test_bad_input_and_get(self):
-        self.assertEqual(self.client.get("/chat/").status_code, 405)
+    def test_full_window_chat(self):
+        response = self.client.get(reverse("chat"))
+        self.assertEqual(response.status_code, 200)
+        for hook in ("chat-form", "thread-list", "new-chat", "back-dashboard", "send-chat"):
+            self.assertContains(response, f'id="{hook}"')
+        self.assertContains(response, "Synthetic demo data")
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+        self.assertNotContains(response, 'id="cost-chart"')
+        self.assertFalse(ChatConversation.objects.exists())
+
+    def test_full_window_post_keeps_json_contract(self):
+        client = Client(enforce_csrf_checks=True)
+        client.get(reverse("chat"))
+        response = client.post(
+            reverse("chat"), {"message": "Total cost?"}, content_type="application/json",
+            HTTP_X_CSRFTOKEN=client.cookies["csrftoken"].value,
+        )
+        self.assertEqual(response.status_code, 200)
+        result = response.json()
+        self.assertEqual(result["mode"], "offline")
+        self.assertEqual(result["tools_used"], ["get_total_cost"])
+        self.assertIn(inr(total_cost(self.df)), result["answer"])
+        self.assertEqual(result["conversation_id"], ChatConversation.objects.get().pk)
+
+    def test_bad_input_and_unsupported_method(self):
+        self.assertEqual(self.client.put("/chat/").status_code, 405)
         for payload in ['{"message":"  "}', '[]', '{"message":3}', '{']:
             response = self.client.post("/chat/", payload, content_type="application/json")
             self.assertEqual(response.status_code, 400)
@@ -410,39 +556,79 @@ class ChatTests(TestCase):
 
 
 @patch.dict(os.environ, {
-    "AGENT_OFFLINE": "0", "GROQ_API_KEY": "fake-groq", "GEMINI_API_KEY": "fake-gemini",
-    "GROQ_MODEL": "", "GEMINI_MODEL": "",
+    "AGENT_OFFLINE": "0", "GROQ_API_KEY": "fake-groq", "GROQ_MODEL": "",
 })
 class ProviderTests(SimpleTestCase):
     def setUp(self):
         self.enterContext(patch("dashboard.agent.load_dotenv"))
+        self.pause = self.enterContext(patch("dashboard.agent.time.sleep"))
 
-    @patch("dashboard.agent._run_provider", side_effect=[TimeoutError(), "Fallback answer"])
-    def test_groq_timeout_uses_gemini(self, run):
+    @patch("dashboard.agent._run_provider", side_effect=[TimeoutError(), ("Retry answer", None)])
+    def test_groq_timeout_retries_once(self, run):
         result = agent.answer_question("What is Azure?")
-        self.assertEqual(result, {"answer": "Fallback answer", "mode": "gemini", "tools_used": []})
-        self.assertEqual(
-            [call.args[4] for call in run.await_args_list],
-            ["openai/gpt-oss-120b", "gemini-3.8-flash"],
-        )
+        self.assertEqual(result, {"answer": "Retry answer", "mode": "groq", "tools_used": []})
+        self.assertEqual(run.await_count, 2)
+        self.assertEqual(run.await_args.args[3], "openai/gpt-oss-120b")
+        self.pause.assert_called_once()
 
-    @patch("dashboard.agent._run_provider", side_effect=RuntimeError("private provider error"))
-    def test_both_fail(self, run):
+    @patch("dashboard.agent._run_provider", side_effect=TimeoutError("private provider error"))
+    def test_retry_fails(self, run):
         result = agent.answer_question("Total cost?")
         self.assertEqual(run.await_count, 2)
         self.assertEqual(result["mode"], "offline")
         self.assertEqual(result["tools_used"], ["get_total_cost"])
         self.assertNotIn("private", result["answer"])
 
-    @patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_MODEL": "test-model"})
-    @patch("dashboard.agent._run_provider", return_value="A simulated answer")
-    def test_missing_groq_key_and_model_override(self, run):
+    @patch.dict(os.environ, {"GROQ_MODEL": "test-model"})
+    @patch("dashboard.agent._run_provider", return_value=("A simulated answer", None))
+    def test_model_override(self, run):
         result = agent.answer_question("What is MAE?")
-        self.assertEqual(result["mode"], "gemini")
+        self.assertEqual(result["mode"], "groq")
         run.assert_awaited_once()
-        self.assertEqual(run.await_args.args[4], "test-model")
+        self.assertEqual(run.await_args.args[3], "test-model")
 
-    @patch.dict(os.environ, {"GROQ_API_KEY": "", "GEMINI_API_KEY": ""})
+    def test_wrapped_http_errors_retry_only_server_failures(self):
+        for status, attempts in [(429, 1), (401, 1), (403, 1), (503, 2)]:
+            error = RuntimeError("private error")
+            error.status_code = status
+            wrapped = RuntimeError("framework", error)
+            with self.subTest(status=status), patch("dashboard.agent._run_provider", side_effect=wrapped) as run:
+                self.assertEqual(agent.answer_question("Hi")["mode"], "offline")
+                self.assertEqual(run.await_count, attempts)
+
+    def test_unsupported_amounts_are_rejected(self):
+        self.assertFalse(agent._grounded("₹400.00", []))
+        self.assertFalse(agent._grounded("₹400.00", ['{"total":100}']))
+        self.assertTrue(agent._grounded("₹1,200.00", ['{"total":1200.0}']))
+
+    def test_usage_is_optional(self):
+        self.assertIsNone(agent._token_count(object()))
+
+        class Response:
+            usage_details = {"input_token_count": 34, "output_token_count": 12}
+
+        self.assertEqual(agent._token_count(Response()), 46)
+
+    def test_rate_limit_does_not_retry_in_framework_or_sdk(self):
+        import httpx2
+
+        requests = []
+
+        async def rate_limited(client, request, **kwargs):
+            requests.append(request)
+            return httpx2.Response(429, request=request, json={"error": {"message": "quota"}})
+
+        with (
+            patch("httpx2.AsyncClient.send", rate_limited),
+            patch("asyncio.BaseEventLoop.create_connection", side_effect=AssertionError),
+        ):
+            result = agent.answer_question("Total cost?", pd.DataFrame({"cost_inr": [31.5]}))
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(result["mode"], "offline")
+        self.assertIn("₹31.50", result["answer"])
+        self.pause.assert_not_called()
+
+    @patch.dict(os.environ, {"GROQ_API_KEY": ""})
     @patch("dashboard.agent._run_provider")
     def test_no_keys(self, run):
         self.assertEqual(agent.answer_question("hello")["mode"], "offline")
@@ -476,6 +662,7 @@ class ProviderTests(SimpleTestCase):
             return httpx2.Response(200, request=request, json={
                 "id": "test", "object": "chat.completion", "created": 1,
                 "model": requests[-1]["model"],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
                 "choices": [{"index": 0, "message": message, "finish_reason": reason}],
             })
 
@@ -484,11 +671,18 @@ class ProviderTests(SimpleTestCase):
             patch("httpx2.AsyncClient.send", fake_send),
             patch("asyncio.BaseEventLoop.create_connection", side_effect=AssertionError),
         ):
-            result = agent.answer_question("Total cost?", df)
+            history = [{"role": role, "content": str(i) * 600}
+                       for i in range(4) for role in ("user", "assistant")]
+            result = agent.answer_question("Total cost?", df, history=history)
         self.assertEqual(result["mode"], "groq")
         self.assertEqual(result["answer"], "Total cost is ₹42.50.")
         self.assertEqual(result["tools_used"], ["get_total_cost"])
         self.assertEqual(len(requests), 2)
+        self.assertEqual(result["token_count"], 30)
+        recent = requests[0]["messages"][1:-1]
+        self.assertEqual(len(recent), 6)
+        self.assertEqual(recent[0]["content"], "1" * 500)
+        self.assertEqual(recent[-1]["content"], "3" * 500)
         self.assertEqual(len(requests[0]["tools"]), 6)
         for item in requests[0]["tools"]:
             self.assertNotIn("df", item["function"]["parameters"].get("properties", {}))

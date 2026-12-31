@@ -36,7 +36,7 @@ Python, Django, pandas, scikit-learn, Microsoft Agent Framework, HTML, CSS, plai
 2. The analysis functions total costs, check the last 30 days for idle resources and oversized databases, and compare daily spending with the previous 14-day median to detect spikes.
 3. The forecast uses the newest 14 days for testing. It compares a rolling seven-day average with Linear Regression and Gradient Boosting trained on earlier days. The lowest MAE wins. If a trained model wins, it is refitted on all available days before forecasting.
 4. The template displays the results. JavaScript draws the actual and forecast costs on a canvas.
-5. For chat, the language model interprets the question and Microsoft Agent Framework connects it to Python tools that calculate the figures. Chat tries Groq first, then Gemini, skipping providers without keys. If neither is available, offline keyword matching uses the same tools.
+5. Microsoft Agent Framework connects Groq to Python tools that calculate the figures. A timeout or server error allows one retry. Missing keys, authentication failures and rate limits go straight to offline keyword matching with the same tools.
 6. Approve and Reject submit a decision to Django. The dashboard shows the latest status per resource and data source, plus the ten most recent decisions across sources in Indian Standard Time (IST).
 
 ## Setup on Windows Command Prompt
@@ -65,7 +65,11 @@ For optional online chat, leave `AGENT_OFFLINE` unset and create a local configu
 if not exist .env copy .env.example .env
 ```
 
-Add your own free-tier Groq or Gemini key to `GROQ_API_KEY` or `GEMINI_API_KEY` in the local file. You may configure either provider or both. Leave `GROQ_MODEL` and `GEMINI_MODEL` empty to use the defaults. Keep credentials private and out of version control.
+Add your own free-tier Groq key to `GROQ_API_KEY` in the local file. Leave `GROQ_MODEL` empty to use the default. Keep credentials private and out of version control.
+
+Chat stores full conversations in SQLite. The history panel lists the latest 50 conversations for this browser session. Clearing cookies or letting the session expire removes access to those chats. Delete a conversation from the history panel to remove its messages from the database.
+
+When online, Groq receives your question and up to six previous messages, each shortened to 500 characters. Token counts appear when available. The browser reveals the saved answer word by word. Stop shows the full reply immediately.
 
 ### 3. Create the database tables and start Django
 
@@ -90,7 +94,7 @@ These two synthetic rows illustrate the format. Use one row per resource per day
 
 ## Tests
 
-Run the 38 tests from the activated environment. Chat tests use offline answers or simulated providers.
+Run the tests from the activated environment. Chat tests use offline answers or simulated providers.
 
 ```bat
 python manage.py test dashboard
@@ -108,11 +112,12 @@ python manage.py test dashboard
 | `dashboard/forecast.py` | Compares models and forecasts the next week |
 | `dashboard/agent.py` | Defines chat tools, provider selection and offline answers |
 | `dashboard/urls.py` and `dashboard/views.py` | Route and handle dashboard, chat and decision requests |
-| `dashboard/models.py` and `dashboard/forms.py` | Define and validate decision records |
+| `dashboard/models.py` and `dashboard/forms.py` | Define conversations and messages, and validate decision records |
 | `dashboard/migrations/0001_initial.py` | Creates the audit table |
 | `dashboard/templatetags/dashboard_format.py` | Formats dates and rupee amounts |
 | `dashboard/templates/dashboard/home.html` | Displays the dashboard, chat and audit log |
 | `dashboard/static/dashboard/css/home.css` | Styles the page |
-| `dashboard/static/dashboard/js/home.js` | Draws the chart and submits chat messages |
+| `dashboard/static/dashboard/js/home.js` | Draws charts and handles navigation, themes and uploads |
+| `dashboard/static/dashboard/js/chat.js` | Handles the chat composer, history and formatted replies |
 | `dashboard/tests.py` | Tests the dashboard, calculations, chat and decisions |
 | `requirements.txt` and `.env.example` | List dependencies and optional configuration names |
