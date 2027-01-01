@@ -12,11 +12,16 @@
             if (localStorage.getItem("azure-panel") === "open") page.dataset.panel = "open";
         } catch { /* Use light mode and a closed drawer without storage. */ }
     </script>
-    <link rel="stylesheet" href="{% static 'dashboard/css/home.css' %}?v=13">
-    {% if not full_chat %}<script src="{% static 'dashboard/js/home.js' %}?v=13" defer></script>{% endif %}
-    <script src="{% static 'dashboard/js/chat.js' %}?v=13" type="module"></script>
+    <link rel="stylesheet" href="{% static 'dashboard/css/home.css' %}?v=15">
+    {% if settings_page %}<script src="{% static 'dashboard/js/settings.js' %}?v=15" type="module"></script>
+    {% elif not full_chat %}<script src="{% static 'dashboard/js/home.js' %}?v=15" defer></script>{% endif %}
+    <script src="{% static 'dashboard/js/chat.js' %}?v=15" type="module"></script>
 </head>
 <body class="{% if full_chat %}full-chat{% else %}dashboard{% endif %}">
+{% if not full_chat %}
+{% include "dashboard/sidebar.html" %}
+<button id="ask-agent" aria-label="Ask the agent" type="button" aria-controls="chat" aria-expanded="false"><span class="orb" aria-hidden="true"></span>Ask the agent</button>
+{% endif %}
 {% block dashboard %}{% endblock %}
 <section id="chat" aria-labelledby="chat-heading" data-history="{% url 'chat_history' %}">
     <header class="agent-header">
@@ -62,7 +67,7 @@
     <div class="chat-main">
         <div id="chat-scroll">
             <div id="welcome">
-                <span class="welcome-mark"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5zM19 2v4m-2-2h4"/></svg></span>
+                <div class="orb" aria-hidden="true"></div>
                 <h3>How can I help with your costs?</h3>
                 <div class="starters">
                     <button type="button">Which resources are idle?<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></button>
@@ -84,6 +89,7 @@
                 <button type="submit" id="send-chat" aria-label="Send chat message"><svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
                 <button type="button" id="stop-chat" aria-label="Stop animation and show full answer" hidden>Stop</button>
             </form>
+            <div class="composer-info"><button type="button" id="quick-new" aria-label="Start new chat">+</button><span id="composer-mode">{{ chat_label }}</span> · Demo data <span>Enter to send</span></div>
             <p id="chat-note">Chat uses synthetic demo data only, including when a CSV is uploaded.</p>
         </div>
     </div>

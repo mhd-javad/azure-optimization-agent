@@ -1,0 +1,74 @@
+{% extends "dashboard/workspace.html" %}
+{% load dashboard_format %}
+{% block dashboard %}
+<main class="settings">
+    <div class="bar"><h2>Settings</h2><strong class="source">Synthetic demo data</strong></div>
+    <p>Configure appearance, agent, data source and alerts for this demo workspace.</p>
+    <form id="preferences" data-total="{{ total|floatformat:'2u' }}">
+        <section class="panel appearance">
+            <div class="setting-title">
+                <span class="chip"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18c5 0 0-6 4-6h2c6 0 3-12-6-12ZM7 11h1m2-4h1m4 1h1"/></svg></span>
+                <div><h3>Appearance</h3><p>Choose how the dashboard looks. This preference is stored locally.</p></div>
+            </div>
+            <div>
+                <div class="segments">
+                    <button type="button" data-choice="dark"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 0 0 11 12Z"/></svg>Dark</button>
+                    <button type="button" data-choice="light"><svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5"/><path d="M12 1v2m0 18v2M1 12h2m18 0h2M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>Light</button>
+                </div>
+                <small>Dark is recommended for long sessions.</small>
+            </div>
+        </section>
+        <section class="panel">
+            <div class="setting-title">
+                <span class="chip"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg></span>
+                <div><h3>Agent provider</h3><p>The assistant uses Groq with an offline fallback.</p></div>
+            </div>
+            <div class="provider inset">
+                <span class="orb" aria-hidden="true"></span>
+                <div><h3>Groq</h3><div class="bar"><span id="provider-status">{% if chat_label == 'Offline' %}Offline{% elif last_provider %}Last reply · {{ last_provider|capfirst }}{% else %}Groq / Offline · Awaiting first reply{% endif %}</span><span class="tag">Demo only</span></div></div>
+            </div>
+            <p>Synthetic demo data only. No live Azure connection.</p>
+        </section>
+        <section class="panel">
+            <div class="setting-title">
+                <span class="chip"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6c0-5 16-5 16 0s-16 5-16 0v12c0 5 16 5 16 0V6M4 12c0 5 16 5 16 0"/></svg></span>
+                <div><h3>Data source</h3><p>Choose which costs to view on the dashboard.</p></div>
+            </div>
+            <div class="inset data-choice">
+                <div><b>Demo data</b><p>{{ row_count }} records · Synthetic costs only</p></div>
+                <a class="button" href="{% url 'index' %}#upload"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Upload CSV</a>
+            </div>
+            <p>CSV uploads apply to one dashboard view. Chat and budget alerts always use the demo data.</p>
+        </section>
+        <section class="panel">
+            <div class="setting-title">
+                <span class="chip"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0"/></svg></span>
+                <div><h3>Budget alert</h3><p>Compare your budget with the full demo total of {{ total|inr }}.</p></div>
+            </div>
+            <label for="budget">Monthly budget</label>
+            <div class="budget-field"><span>₹</span><input id="budget" inputmode="decimal" required value="2,50,000" maxlength="18"><span>/ month</span></div>
+            <p id="comparison" role="status"></p>
+            <label class="switch-row">Show alerts at 80% and 100%<input type="checkbox" role="switch" id="alerts" checked></label>
+        </section>
+        <section class="panel notifications">
+            <div class="setting-title">
+                <span class="chip"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17h16l-2-4V9a6 6 0 0 0-12 0v4zM10 20q2 3 4 0"/></svg></span>
+                <div><h3>Notifications</h3><p>Preferences are stored in this browser only.</p></div>
+            </div>
+            <label class="switch-row"><span>Cost recommendations<small>Show a reminder to review idle resources.</small></span><input type="checkbox" role="switch" id="tips" checked></label>
+            <label class="switch-row"><span>Email alerts<small>Not connected yet. No emails are sent.</small></span><input type="checkbox" role="switch" id="email"></label>
+            <p id="reminder">Review <a href="{% url 'index' %}#idle">idle resources</a> before making a decision.</p>
+        </section>
+        <section class="panel about">
+            <div class="setting-title">
+                <span class="chip"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 11v5m0-9v1m10 4a10 10 0 1 1-20 0 10 10 0 1 1 20 0"/></svg></span>
+                <div><h3>About</h3><p>Version and connection details for this build.</p></div>
+            </div>
+            <div class="inset">{% include "dashboard/brand.html" %}<div><b>Azure Optimization Agent</b><small>Cloud cost optimization · Demo build</small></div></div>
+            <dl><dt>Version</dt><dd>v1.0</dd><dt>Connection</dt><dd>No live Azure connection</dd><dt>Data</dt><dd>Synthetic demo data only</dd></dl>
+            <small>Human confirmation is required. Decisions never modify Azure resources.</small>
+        </section>
+        <footer><span role="status" id="saved"></span><button type="reset">Reset to defaults</button><button type="submit">✓ &nbsp; Save changes</button></footer>
+    </form>
+</main>
+{% endblock %}

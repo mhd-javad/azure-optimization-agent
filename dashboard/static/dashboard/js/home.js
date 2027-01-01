@@ -1,31 +1,10 @@
 const root = document.documentElement;
 const nav = document.getElementById("navigation");
-const menu = document.getElementById("menu");
-const links = [...nav.querySelectorAll("a")];
+const links = [...nav.querySelectorAll("a[href*='#']")];
 const sections = links.map(link => document.querySelector(link.hash));
 const mobile = matchMedia("(max-width: 820px)");
 
-function closeMenu() {
-    menu.setAttribute("aria-expanded", "false");
-}
-menu.addEventListener("click", () => {
-    menu.setAttribute("aria-expanded", menu.getAttribute("aria-expanded") !== "true");
-    if (menu.getAttribute("aria-expanded") === "true") links[0].focus();
-});
-nav.addEventListener("click", closeMenu);
-mobile.addEventListener("change", closeMenu);
-document.addEventListener("click", event => {
-    if (!event.target.closest(".sidebar")) closeMenu();
-});
-document.addEventListener("keydown", event => {
-    if (event.key === "Escape" && menu.getAttribute("aria-expanded") === "true") {
-        closeMenu();
-        menu.focus();
-    }
-});
-
 function markSection() {
-    const panelActive = root.dataset.panel === "open" && !mobile.matches;
     const marker = (mobile.matches ? 66 : 0) + 48;
     let index = sections.findLastIndex(section => section.getBoundingClientRect().top <= marker);
     // Several short sections can share the last screen. Honour a visible anchor there.
@@ -35,7 +14,7 @@ function markSection() {
             ? anchor : links.length - 1;
     }
     links.forEach((link, i) => {
-        if (!panelActive && i === Math.max(0, index)) link.setAttribute("aria-current", "location");
+        if (i === Math.max(0, index)) link.setAttribute("aria-current", "location");
         else link.removeAttribute("aria-current");
     });
 }

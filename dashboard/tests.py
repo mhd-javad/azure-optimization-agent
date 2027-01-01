@@ -32,7 +32,7 @@ class HomePageTests(TestCase):
         for day in ("01-12-2026", "02-12-2026", "03-12-2026"):
             self.assertContains(page, f'data-investigate="{day}"', count=1)
         self.assertContains(page, "Why did cost spike in December?")
-        self.assertContains(page, "?v=13", count=3)
+        self.assertContains(page, "?v=15", count=3)
         csv = (settings.BASE_DIR / "data" / "azure_costs.csv").read_bytes()
         upload = self.client.post("/", {"csv_file": SimpleUploadedFile("uploaded.csv", csv)})
         self.assertContains(upload, "₹4,444.53")
@@ -783,3 +783,29 @@ class ProviderTests(SimpleTestCase):
         for item in requests[0]["tools"]:
             self.assertNotIn("df", item["function"]["parameters"].get("properties", {}))
         self.assertIn("42.5", str(requests[1]["messages"][-1]))
+
+
+class SettingsPageTests(TestCase):
+    @patch.dict(os.environ, {"AGENT_OFFLINE": "1"})
+    def test_demo_settings_are_read_only(self):
+        page = self.client.get(reverse("settings"))
+        for value in ("Synthetic demo data", "630 records", "₹2,33,028.46", "Offline",
+                      "Email alerts", 'href="/#upload"', 'id="ask-agent"', 'id="chat-form"'):
+            self.assertContains(page, value)
+        self.assertNotContains(page, "GROQ_API_KEY")
+        self.assertEqual(self.client.post("/settings/").status_code, 405)
+        self.assertFalse(ChatConversation.objects.exists())
+
+    @patch.dict(os.environ, {"AGENT_OFFLINE": "0"})
+    @patch("dashboard.views.answer_question", return_value={
+        "answer": "Hello", "mode": "groq", "tools_used": [],
+    })
+    def test_last_provider_is_session_scoped(self, mock):
+        self.client.post("/chat/", {"message": "Hello"})
+        self.assertEqual(self.client.get("/settings/").context["last_provider"], "groq")
+        self.assertIsNone(Client().get("/settings/").context["last_provider"])
+        mock.assert_called_once()
+
+    def test_settings_navigation(self):
+        self.assertContains(self.client.get("/"), 'href="/settings/"')
+        self.assertContains(self.client.get("/settings/"), 'aria-current="page"')

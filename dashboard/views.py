@@ -166,6 +166,26 @@ def _conversations(request):
     return ChatConversation.objects.filter(session_key=request.session.get("chat_owner"))
 
 
+@require_GET
+def workspace_settings(request):
+    try:
+        demo = analysis.load_data(settings.BASE_DIR / "data" / "azure_costs.csv")
+    except FileNotFoundError:
+        demo = data.generate_demo_data()
+
+    # A saved response tells us which provider actually answered, without a probe.
+    latest = (_conversations(request).filter(messages__role="assistant")
+              .order_by("-messages__pk").values_list("messages__mode", flat=True).first())
+    return render(request, "dashboard/settings.html", {
+        "title": "Settings · Azure Optimization Agent",
+        "settings_page": True,
+        "chat_label": _chat_label(),
+        "last_provider": latest,
+        "row_count": len(demo),
+        "total": analysis.total_cost(demo),
+    })
+
+
 def _conversation(request, pk):
     if not isinstance(pk, (int, str)) or not str(pk).isascii() or not str(pk).isdigit():
         return None

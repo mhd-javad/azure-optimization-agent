@@ -26,7 +26,7 @@ function styleSavings(fragment) {
         const total = line.textContent.match(/^(.*(?:total|estimated).*?savings?(?: upper estimate)?)\s*[:—-]\s*(₹[\d,]+\.\d{2})\.?$/i);
         if (total) {
             line.classList.add("saving-total");
-            line.replaceChildren(total[1], element("strong", total[2]));
+            line.replaceChildren("Total potential saving", element("strong", total[2]));
             continue;
         }
         const row = line.textContent.match(/^([\w.-]+)\s+[—:-]\s+(.+?(?:average CPU|days since access)),\s*(₹[\d,]+\.\d{2})$/i);
@@ -37,9 +37,17 @@ function styleSavings(fragment) {
         icon.append(icons.querySelector(vm ? ".vm" : ".storage").cloneNode(true));
         const name = element("span");
         const type = vm ? "Virtual Machine" : "Storage account";
-        name.append(element("strong", row[1]), element("small", type + " · " + row[2]));
+        name.append(element("strong", row[1]), element("small", type));
+        line.title = row[2];
+        line.setAttribute("aria-label", row[0]);
         line.classList.add("saving-resource");
         line.replaceChildren(icon, name, element("strong", row[3], "amount"));
+    }
+    const rows = fragment.querySelectorAll(".saving-resource");
+    const total = fragment.querySelector(".saving-total");
+    if (rows.length && total === fragment.firstElementChild && rows[0].parentNode === fragment) {
+        rows[rows.length - 1].after(total);
+        fragment.prepend(element("p", "Estimated 30-day savings for idle resources"));
     }
 }
 
@@ -106,6 +114,8 @@ const themes = document.querySelectorAll(".theme-toggle");
 const drawer = document.body.classList.contains("dashboard");
 const mode = document.getElementById("agent-mode");
 const initialMode = mode.textContent;
+const composerMode = document.getElementById("composer-mode");
+document.getElementById("quick-new").onclick = () => document.getElementById("new-chat").click();
 const compact = matchMedia("(max-width: 820px)");
 const launchers = document.querySelectorAll("#ask-agent, #nav-chat, [data-investigate]");
 
@@ -140,6 +150,27 @@ function dismissPanel() {
 }
 
 if (drawer) {
+    const nav = document.getElementById("navigation");
+    const menu = document.getElementById("menu");
+    function closeMenu() {
+        menu.setAttribute("aria-expanded", "false");
+    }
+    menu.addEventListener("click", () => {
+        menu.setAttribute("aria-expanded", menu.getAttribute("aria-expanded") !== "true");
+        if (menu.getAttribute("aria-expanded") === "true") nav.querySelector("a").focus();
+    });
+    nav.addEventListener("click", closeMenu);
+    compact.addEventListener("change", closeMenu);
+    document.addEventListener("click", event => {
+        if (!event.target.closest(".sidebar")) closeMenu();
+    });
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && menu.getAttribute("aria-expanded") === "true") {
+            closeMenu();
+            menu.focus();
+        }
+    });
+
     setPanel(root.dataset.panel === "open");
     compact.addEventListener("change", () => setPanel(!chat.inert));
     launchers.forEach(button => button.addEventListener("click", () => {
@@ -237,7 +268,7 @@ input.onkeydown = event => {
 
 function selectThread(id) {
     rememberThread(id);
-    mode.textContent = initialMode;
+    composerMode.textContent = mode.textContent = initialMode;
     lastQuestion = "";
     messages.replaceChildren();
     welcome.hidden = id !== null;
@@ -276,7 +307,9 @@ function addReply(turn, animate = false) {
     avatar.setAttribute("aria-hidden", "true");
     reply.append(avatar, body);
     messages.append(reply);
-    mode.textContent = turn.mode === "groq" ? "Groq" : "Offline";
+    composerMode.textContent = mode.textContent = turn.mode === "groq" ? "Groq" : "Offline";
+    const providerStatus = document.getElementById("provider-status");
+    if (animate && providerStatus) providerStatus.textContent = "Last reply · " + mode.textContent;
     const parts = [mode.textContent, ...turn.tools_used];
     if (turn.token_count != null) parts.push(turn.token_count + " tokens");
     const finish = () => {
@@ -331,7 +364,17 @@ function replyControls(content) {
     };
     regenerate.onclick = () => sendMessage(lastQuestion);
     actions.append(copy, regenerate);
-    messages.lastElementChild.querySelector(".reply-body").append(actions);
+    const body = messages.lastElementChild.querySelector(".reply-body");
+    body.append(actions);
+    if (body.querySelector(".saving-resource")) {
+        const followups = element("div", undefined, "followups");
+        for (const text of ["Show cost by service", "What is driving the forecast?", "How can I save more?"]) {
+            const chip = element("button", text);
+            chip.onclick = () => sendMessage(text);
+            followups.append(chip);
+        }
+        messages.lastElementChild.append(followups);
+    }
     toBottom();
 }
 
@@ -421,6 +464,7 @@ async function sendMessage(question) {
         rememberThread(result.conversation_id);
         lastQuestion = message;
         messages.querySelector(".reply-actions")?.remove();
+        messages.querySelector(".followups")?.remove();
         typing.hidden = true;
         status();
         refreshHistory();
