@@ -2,6 +2,8 @@
 
 This Django dashboard analyses Azure cost data, flags idle resources, oversized databases and cost spikes, and forecasts the next seven days by comparing three methods on the same test period. A chat agent uses Python tools to answer questions about the demo data. Human reviewers can approve or reject idle-resource recommendations, and each decision creates a new audit log entry.
 
+![Dashboard](docs/dashboard.png)
+
 ## Demo limits
 
 - **All bundled data is synthetic.** The application has no live Azure connection.
