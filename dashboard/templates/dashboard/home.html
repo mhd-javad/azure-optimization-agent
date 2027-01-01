@@ -2,28 +2,28 @@
 {% load dashboard_format %}
 {% block dashboard %}
 <header class="sidebar">
-    <h1><span class="brand"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16l6-11h6l6 11-4 4H7l-4-4ZM7 20l5-10 5 10M9 5l3 5 3-5"/></svg></span>{{ title }}</h1>
+    <h1><span class="brand"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20 11 4h2l8 16h-5l-2-4H8l2-4h2l-1-2-5 10Z"/></svg></span>{{ title }}</h1>
     <button id="menu" aria-label="Toggle navigation" aria-controls="navigation" aria-expanded="false">
-        <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
     </button>
     <nav id="navigation" aria-label="Dashboard">
-        <a href="#overview"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Overview</a>
-        <a href="#recommendations"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6m-5 3h4M9 15c0-3-4-3-4-7a7 7 0 0 1 14 0c0 4-4 4-4 7z"/></svg>Recommendations</a>
-        <a href="#forecast"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5m0 14h18M6 14l5-5 4 3 6-7m-5 0h5v5"/></svg>Forecast</a>
-        <button id="nav-chat" aria-controls="chat" aria-expanded="false"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14a4 4 0 0 1-4 4H9l-6 4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4zM8 9h8m-8 4h5"/></svg>Chat</button>
-        <a href="#audit-log"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM8 12h8m-8 4h6"/></svg>Audit Log</a>
-        <a href="#upload"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Upload</a>
+        <a href="#overview"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></svg>Overview</a>
+        <a href="#recommendations"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18h6m-5 3h4M9 15c0-3-4-3-4-7a7 7 0 0 1 14 0c0 4-4 4-4 7z"/></svg>Recommendations</a>
+        <a href="#forecast"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5m0 14h18M6 14l5-5 4 3 6-7m-5 0h5v5"/></svg>Forecast</a>
+        <button id="nav-chat" aria-controls="chat" aria-expanded="false"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14a4 4 0 0 1-4 4H9l-6 4V7a4 4 0 0 1 4-4h10a4 4 0 0 1 4 4zM8 9h8m-8 4h5"/></svg>Chat</button>
+        <a href="#audit-log"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM8 12h8m-8 4h6"/></svg>Audit Log</a>
+        <a href="#upload"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></svg>Upload</a>
     </nav>
     <button id="theme" class="theme-toggle" aria-label="Dark mode" aria-pressed="false">
-        <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"/></svg>
-        <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 3a9 9 0 1 0 11 12Z"/></svg>
+        <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg>
         <span>Dark mode</span><i aria-hidden="true"></i>
     </button>
 </header>
 <main>
     {% if messages %}
     <div class="toasts" role="status">
-        {% for message in messages %}<p class="toast"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"/></svg>{{ message }}</p>{% endfor %}
+        {% for message in messages %}<p class="toast"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"/></svg>{{ message }}</p>{% endfor %}
     </div>
     {% endif %}
     <section id="overview">
@@ -45,39 +45,24 @@
         {% if error %}<p class="error" role="alert"><strong>Upload error.</strong> {{ error }} Showing synthetic demo data.</p>{% endif %}
         <section class="kpis" aria-label="Cost summary">
             <article>
-                <h3><span class="chip"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8H5a2 2 0 0 1 0-4h13v4M3 6v12a2 2 0 0 0 2 2h15V8m0 4h-5v4h5"/></svg></span>Total cost</h3>
+                <h3><span class="chip"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 8H5a2 2 0 0 1 0-4h13v4M3 6v12a2 2 0 0 0 2 2h15V8m0 4h-5v4h5"/></svg></span>Total cost</h3>
                 <strong data-amount="{{ total|floatformat:'2u' }}">{{ total|inr }}</strong>
                 <p>{{ daily|length }} days · {{ row_count }} records</p>
                 <canvas class="spark" data-series="daily" aria-hidden="true"></canvas>
             </article>
             <article>
-                <h3><span class="chip"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4C9 4 4 7 4 13a7 7 0 0 0 7 7c7 0 9-9 9-16ZM3 21l11-11"/></svg></span>Potential saving</h3>
+                <h3><span class="chip"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4C9 4 4 7 4 13a7 7 0 0 0 7 7c7 0 9-9 9-16ZM3 21l11-11"/></svg></span>Potential saving</h3>
                 <strong data-amount="{{ saving|floatformat:'2u' }}">{{ saving|inr }}</strong>
                 <p>30-day upper estimate</p>
                 <canvas class="spark" data-series="saving" aria-hidden="true"></canvas>
             </article>
             <article>
-                <h3><span class="chip"><svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5m0 14h18M6 14l5-5 4 3 6-7m-5 0h5v5"/></svg></span>7-day forecast</h3>
+                <h3><span class="chip"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5m0 14h18M6 14l5-5 4 3 6-7m-5 0h5v5"/></svg></span>7-day forecast</h3>
                 <strong data-amount="{{ forecast.forecast_total_inr|floatformat:'2u' }}">{{ forecast.forecast_total_inr|inr }}</strong>
                 <p>{{ winner }}</p>
                 <canvas class="spark" data-series="forecast" aria-hidden="true"></canvas>
             </article>
         </section>
-        <section class="panel trend">
-            <div class="bar">
-                <h3>Daily cost</h3>
-                <div class="legend"><span>Actual</span><span>Forecast</span></div>
-            </div>
-            <div class="plot">
-                <canvas id="cost-chart" role="img" aria-label="Daily costs in rupees from {{ start|display_date }} to {{ end|display_date }}, followed by seven forecast days"></canvas>
-                <output id="point" hidden></output>
-            </div>
-            {{ daily|json_script:"daily-data" }}
-            {{ forecast.forecast|json_script:"forecast-data" }}
-        </section>
-    </section>
-
-    <section id="recommendations">
         <div class="split summary">
             <section class="panel idle">
                 <div class="bar"><h2>Idle resources</h2><span class="tag">Last 30 days</span></div>
@@ -129,6 +114,17 @@
                 </table>
             </section>
         </div>
+        <section class="panel trend strip">
+            <div class="bar">
+                <h3>Daily cost</h3>
+                <div class="legend"><span>Actual</span><span>Forecast</span></div>
+            </div>
+            <canvas id="cost-strip" role="img" aria-label="Daily cost and seven-day forecast. Detailed chart in Forecast."></canvas>
+        </section>
+    </section>
+
+    <section id="recommendations">
+        <h2>Recommendations</h2>
         <div class="split review">
             <section class="panel">
                 <h3>Database sizing</h3>
@@ -148,7 +144,21 @@
                 <div class="scroll"><table>
                     <thead><tr><th>Date</th><th>Cost</th><th>Prior 14-day median</th><th>Ratio</th></tr></thead>
                     <tbody>{% for item in spikes %}
-                    <tr><td>{{ item.date|display_date }}</td><td>{{ item.cost_inr|inr }}</td><td>{{ item.previous_14_day_median_inr|inr }}</td><td>{% if item.ratio != None %}{{ item.ratio|floatformat:2 }}×{% else %}—{% endif %}</td></tr>
+                    <tr>
+                        <td>
+                            <div class="spike-date">
+                                {{ item.date|display_date }}
+                                {% if demo %}
+                                <button type="button" data-investigate="{{ item.date|display_date }}"
+                                        aria-controls="chat" aria-expanded="false"
+                                        aria-label="Investigate spike on {{ item.date|display_date }}">Investigate</button>
+                                {% endif %}
+                            </div>
+                        </td>
+                        <td>{{ item.cost_inr|inr }}</td>
+                        <td>{{ item.previous_14_day_median_inr|inr }}</td>
+                        <td>{% if item.ratio != None %}{{ item.ratio|floatformat:2 }}×{% else %}—{% endif %}</td>
+                    </tr>
                     {% endfor %}</tbody>
                 </table></div>
                 {% else %}<p>No cost spikes found.</p>{% endif %}
@@ -158,6 +168,18 @@
 
     <section id="forecast">
         <h2>Forecast</h2>
+        <section class="panel trend">
+            <div class="bar">
+                <h3>Daily cost</h3>
+                <div class="legend"><span>Actual</span><span>Forecast</span></div>
+            </div>
+            <div class="plot">
+                <canvas id="cost-chart" role="img" aria-label="Daily costs in rupees from {{ start|display_date }} to {{ end|display_date }}, followed by seven forecast days"></canvas>
+                <output id="point" hidden></output>
+            </div>
+            {{ daily|json_script:"daily-data" }}
+            {{ forecast.forecast|json_script:"forecast-data" }}
+        </section>
         <div class="split review">
             <section class="panel">
                 <h3>Model comparison</h3>

@@ -12,9 +12,9 @@
             if (localStorage.getItem("azure-panel") === "open") page.dataset.panel = "open";
         } catch { /* Use light mode and a closed drawer without storage. */ }
     </script>
-    <link rel="stylesheet" href="{% static 'dashboard/css/home.css' %}?v=11">
-    {% if not full_chat %}<script src="{% static 'dashboard/js/home.js' %}?v=11" defer></script>{% endif %}
-    <script src="{% static 'dashboard/js/chat.js' %}?v=11" type="module"></script>
+    <link rel="stylesheet" href="{% static 'dashboard/css/home.css' %}?v=13">
+    {% if not full_chat %}<script src="{% static 'dashboard/js/home.js' %}?v=13" defer></script>{% endif %}
+    <script src="{% static 'dashboard/js/chat.js' %}?v=13" type="module"></script>
 </head>
 <body class="{% if full_chat %}full-chat{% else %}dashboard{% endif %}">
 {% block dashboard %}{% endblock %}
@@ -55,6 +55,10 @@
         <h3>Recent chats</h3>
         <div id="thread-list" aria-label="Saved conversations"></div>
     </aside>
+    <template id="resource-icons">
+        <svg class="vm" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM8 21h8m-4-4v4M7 8h3m-3 4h6"/></svg>
+        <svg class="storage" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6c0-5 16-5 16 0s-16 5-16 0v12c0 5 16 5 16 0V6M4 12c0 5 16 5 16 0"/></svg>
+    </template>
     <div class="chat-main">
         <div id="chat-scroll">
             <div id="welcome">
@@ -63,7 +67,7 @@
                 <div class="starters">
                     <button type="button">Which resources are idle?<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></button>
                     <button type="button">Forecast the next 7 days<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></button>
-                    <button type="button">Show me cost spikes<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></button>
+                    <button type="button">Why did cost spike in December?<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></button>
                     <button type="button">Explain this project<svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 18 18 6M7 6h11v11"/></svg></button>
                 </div>
             </div>

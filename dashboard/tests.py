@@ -27,6 +27,17 @@ from .templatetags.dashboard_format import inr
 
 
 class HomePageTests(TestCase):
+    def test_investigate_actions_are_for_demo_spikes_only(self):
+        page = self.client.get("/")
+        for day in ("01-12-2026", "02-12-2026", "03-12-2026"):
+            self.assertContains(page, f'data-investigate="{day}"', count=1)
+        self.assertContains(page, "Why did cost spike in December?")
+        self.assertContains(page, "?v=13", count=3)
+        csv = (settings.BASE_DIR / "data" / "azure_costs.csv").read_bytes()
+        upload = self.client.post("/", {"csv_file": SimpleUploadedFile("uploaded.csv", csv)})
+        self.assertContains(upload, "₹4,444.53")
+        self.assertNotContains(upload, "data-investigate=")
+
     def test_home_page_loads(self):
         response = self.client.get(reverse("index"))
 
@@ -481,6 +492,55 @@ class ChatTests(TestCase):
         reply = agent.answer_question("List the spikes")
         self.assertIn("01-12-2026", reply["answer"])
 
+    def test_offline_investigation_is_saved_with_its_evidence(self):
+        reply = self.client.post("/chat/", {"message": "Why did cost spike on 01-12-2026?"}).json()
+        self.assertEqual(reply["mode"], "offline")
+        self.assertEqual(reply["tools_used"], ["investigate_spike"])
+        for phrase in (
+            "Synthetic demo data", "01-12-2026", "₹4,444.53", "Azure OpenAI", "openai-main",
+            "**Before**", "**During**", "**After**", "**Conclusion**", "04-12-2026",
+        ):
+            self.assertIn(phrase, reply["answer"])
+        self.assertNotIn("2026-", reply["answer"])
+        saved = ChatMessage.objects.get(role="assistant")
+        self.assertEqual(saved.content, reply["answer"])
+        self.assertEqual(saved.tools_used, reply["tools_used"])
+
+    def test_spike_questions_pick_the_requested_date_or_the_largest_spike(self):
+        for question, expected in [
+            ("What caused the spike on 1 Dec 2026?", "01-12-2026"),
+            ("Why did cost spike in December?", "02-12-2026"),
+            ("Explain the cost increase on December 3, 2026", "03-12-2026"),
+            ("Investigate the spike on 03-12-2026", "03-12-2026"),
+            ("Spike on 01-12-2026?", "01-12-2026"),
+        ]:
+            with self.subTest(question=question):
+                reply = agent.answer_question(question, self.df)
+                self.assertEqual(reply["tools_used"], ["investigate_spike"])
+                self.assertIn(expected, reply["answer"].splitlines()[0])
+
+    def test_normal_and_invalid_dates_do_not_fall_back_to_largest_spike(self):
+        for day, phrase in [
+            ("30-11-2026", "not a cost spike"),
+            ("31-02-2026", "Invalid date"),
+            ("01-01-2025", "No costs recorded"),
+            ("24-09-2026", "Not enough history"),
+        ]:
+            with self.subTest(day=day):
+                reply = agent.answer_question(f"Why did cost spike on {day}?", self.df)
+                self.assertIn(phrase, reply["answer"])
+                self.assertNotIn("openai-main", reply["answer"])
+
+    def test_any_spikes_still_lists_all_three_days(self):
+        reply = agent.answer_question("Any spikes?", self.df)
+        self.assertEqual(reply["tools_used"], ["get_cost_spikes"])
+        for line in (
+            "01-12-2026 — ₹4,444.53 (1.71×",
+            "02-12-2026 — ₹4,573.64 (1.75×",
+            "03-12-2026 — ₹4,561.16 (1.74×",
+        ):
+            self.assertIn(line, reply["answer"])
+
     def test_other_routes_and_custom_data(self):
         df = self.df.iloc[:1].assign(cost_inr=31.5)
         for question in ["Total cost?", "Spend by service?"]:
@@ -640,7 +700,7 @@ class ProviderTests(SimpleTestCase):
         self.assertEqual(agent.answer_question("hello")["mode"], "offline")
         run.assert_not_called()
 
-    def test_framework_calls_bound_tool_with_simulated_completions(self):
+    def simulated_completions(self, tool_name, answer):
         import httpx2
 
         requests = []
@@ -651,13 +711,13 @@ class ProviderTests(SimpleTestCase):
                 message = {
                     "role": "assistant",
                     "tool_calls": [{
-                        "id": "call_total", "type": "function",
-                        "function": {"name": "get_total_cost", "arguments": "{}"},
+                        "id": "call_test", "type": "function",
+                        "function": {"name": tool_name, "arguments": "{}"},
                     }],
                 }
                 reason = "tool_calls"
             else:
-                message = {"role": "assistant", "content": "Total cost is ₹42.50."}
+                message = {"role": "assistant", "content": answer}
                 reason = "stop"
             return httpx2.Response(200, request=request, json={
                 "id": "test", "object": "chat.completion", "created": 1,
@@ -666,14 +726,50 @@ class ProviderTests(SimpleTestCase):
                 "choices": [{"index": 0, "message": message, "finish_reason": reason}],
             })
 
+        self.enterContext(patch("httpx2.AsyncClient.send", fake_send))
+        self.enterContext(patch("asyncio.BaseEventLoop.create_connection", side_effect=AssertionError))
+        return requests
+
+    def test_framework_investigates_with_one_tool_call(self):
+        requests = self.simulated_completions(
+            "investigate_spike",
+            "On 2026-12-01, cost was ₹4,444.53. Azure OpenAI's openai-main rose from "
+            "₹920.38 the day before to ₹2,703.79. It returned to ₹921.52 on 2026-12-04.",
+        )
+        with patch.object(agent.analysis, "investigate_spike", wraps=agent.analysis.investigate_spike) as run:
+            result = agent.answer_question("Why did cost spike on 01-12-2026?")
+        run.assert_called_once()
+        self.assertEqual(result["mode"], "groq")
+        self.assertEqual(result["tools_used"], ["investigate_spike"])
+        self.assertIn("Synthetic demo data", result["answer"])
+        self.assertIn("01-12-2026", result["answer"])
+        self.assertIn("04-12-2026", result["answer"])
+        self.assertEqual(len(requests), 2)
+        self.assertEqual([t["function"]["name"] for t in requests[0]["tools"]], ["investigate_spike"])
+        self.assertEqual(requests[0]["tool_choice"], "required")
+        self.assertFalse(requests[0]["parallel_tool_calls"])
+        self.assertEqual(requests[1]["tool_choice"], "none")
+        evidence = json.loads(requests[1]["messages"][-1]["content"])
+        self.assertEqual(evidence["date"], "2026-12-01")
+        self.assertEqual(evidence["conclusion"]["cause_resource"], "openai-main")
+        self.assertEqual(set(evidence["timeline"]), {"before", "during", "after"})
+
+    def test_unsupported_spike_amount_reuses_calculation_for_offline_reply(self):
+        self.simulated_completions("investigate_spike", "The spike cost ₹99,999.99.")
+        with patch.object(agent.analysis, "investigate_spike", wraps=agent.analysis.investigate_spike) as run:
+            result = agent.answer_question("What caused the spike on 1 Dec 2026?")
+        run.assert_called_once()
+        self.assertEqual(result["mode"], "offline")
+        self.assertEqual(result["tools_used"], ["investigate_spike"])
+        self.assertIn("₹4,444.53", result["answer"])
+        self.assertNotIn("₹99,999.99", result["answer"])
+
+    def test_framework_calls_bound_tool_with_simulated_completions(self):
+        requests = self.simulated_completions("get_total_cost", "Total cost is ₹42.50.")
         df = pd.DataFrame({"cost_inr": [20, 22.5]})
-        with (
-            patch("httpx2.AsyncClient.send", fake_send),
-            patch("asyncio.BaseEventLoop.create_connection", side_effect=AssertionError),
-        ):
-            history = [{"role": role, "content": str(i) * 600}
-                       for i in range(4) for role in ("user", "assistant")]
-            result = agent.answer_question("Total cost?", df, history=history)
+        history = [{"role": role, "content": str(i) * 600}
+                   for i in range(4) for role in ("user", "assistant")]
+        result = agent.answer_question("Total cost?", df, history=history)
         self.assertEqual(result["mode"], "groq")
         self.assertEqual(result["answer"], "Total cost is ₹42.50.")
         self.assertEqual(result["tools_used"], ["get_total_cost"])
@@ -683,7 +779,7 @@ class ProviderTests(SimpleTestCase):
         self.assertEqual(len(recent), 6)
         self.assertEqual(recent[0]["content"], "1" * 500)
         self.assertEqual(recent[-1]["content"], "3" * 500)
-        self.assertEqual(len(requests[0]["tools"]), 6)
+        self.assertEqual(len(requests[0]["tools"]), 7)
         for item in requests[0]["tools"]:
             self.assertNotIn("df", item["function"]["parameters"].get("properties", {}))
         self.assertIn("42.5", str(requests[1]["messages"][-1]))

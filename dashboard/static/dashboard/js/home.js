@@ -49,6 +49,7 @@ window.addEventListener("panelchange", markSection);
 const colour = name => getComputedStyle(root).getPropertyValue("--" + name).trim();
 window.addEventListener("themechange", () => {
     drawChart();
+    drawChart(-1, strip);
     drawDonut();
     sparks.forEach(drawSpark);
 });
@@ -61,7 +62,7 @@ const actual = JSON.parse(document.getElementById("daily-data").textContent);
 const forecast = JSON.parse(document.getElementById("forecast-data").textContent);
 const points = actual.concat(forecast);
 const canvas = document.getElementById("cost-chart");
-const ctx = canvas.getContext("2d");
+const strip = document.getElementById("cost-strip");
 const tooltip = document.getElementById("point");
 const money = new Intl.NumberFormat("en-IN", {style: "currency", currency: "INR"});
 if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -88,40 +89,46 @@ const bottomValue = low - padding;
 const topValue = high + padding;
 let left, step;
 
-function drawChart(selected = -1) {
-    const width = canvas.clientWidth;
-    const height = canvas.clientHeight;
+function drawChart(selected = -1, target = canvas) {
+    const compact = target === strip;
+    const ctx = target.getContext("2d");
+    const width = target.clientWidth;
+    const height = target.clientHeight;
     if (!width || !height) return;
     const scale = window.devicePixelRatio || 1;
-    canvas.width = width * scale;
-    canvas.height = height * scale;
+    target.width = width * scale;
+    target.height = height * scale;
     ctx.scale(scale, scale);
-    ctx.font = '12px "Segoe UI", sans-serif';
+    ctx.font = '12.5px "Segoe UI", system-ui, -apple-system, Arial, sans-serif';
     ctx.fillStyle = colour("muted");
     const labels = Array.from({length: 5}, (_, i) =>
         "₹" + axis.format(topValue - i * (topValue - bottomValue) / 4));
-    left = Math.max(...labels.map(label => ctx.measureText(label).width)) + 10;
-    const top = 12;
-    const bottom = height - 32;
+    const inset = compact ? 2 : Math.max(...labels.map(label => ctx.measureText(label).width)) + 10;
+    const top = compact ? 2 : 12;
+    const bottom = height - (compact ? 2 : 32);
     const right = width - 6;
-    step = (right - left) / (points.length - 1);
-    const x = i => left + i * step;
+    const spacing = (right - inset) / (points.length - 1);
+    const x = i => inset + i * spacing;
     const y = i => top + (topValue - costs[i]) / (topValue - bottomValue) * (bottom - top);
 
-    ctx.textAlign = "right";
-    labels.forEach((label, i) => {
-        const row = top + i * (bottom - top) / 4;
-        ctx.fillText(label, left - 10, row + 4);
-        ctx.fillStyle = colour("line");
-        ctx.fillRect(left, row, right - left, 1);
-        ctx.fillStyle = colour("muted");
-    });
-    const ticks = Math.max(2, Math.floor((right - left) / 105));
-    ctx.textAlign = "center";
-    for (let i = 0; i < ticks; i++) {
-        const index = Math.round(i * (points.length - 1) / (ticks - 1));
-        const labelX = Math.max(left, Math.min(right - 34, x(index)));
-        ctx.fillText(displayDate(points[index].date), labelX, height - 6);
+    if (!compact) {
+        left = inset;
+        step = spacing;
+        ctx.textAlign = "right";
+        labels.forEach((label, i) => {
+            const row = top + i * (bottom - top) / 4;
+            ctx.fillText(label, left - 10, row + 4);
+            ctx.fillStyle = colour("line");
+            ctx.fillRect(left, row, right - left, 1);
+            ctx.fillStyle = colour("muted");
+        });
+        const ticks = Math.max(2, Math.floor((right - left) / 105));
+        ctx.textAlign = "center";
+        for (let i = 0; i < ticks; i++) {
+            const index = Math.round(i * (points.length - 1) / (ticks - 1));
+            const labelX = Math.max(left, Math.min(right - 34, x(index)));
+            ctx.fillText(displayDate(points[index].date), labelX, height - 6);
+        }
     }
 
     function line(start, end, colour, dash) {
@@ -141,13 +148,14 @@ function drawChart(selected = -1) {
     const last = actual.length - 1;
     line(0, last, colour("accent"), []);
     const gradient = ctx.createLinearGradient(0, top, 0, bottom);
-    gradient.addColorStop(0, colour("accent") + "38");
-    gradient.addColorStop(1, colour("accent") + "03");
+    gradient.addColorStop(0, colour("accent") + "33");
+    gradient.addColorStop(1, colour("accent") + "00");
     ctx.lineTo(x(last), bottom);
-    ctx.lineTo(left, bottom);
+    ctx.lineTo(inset, bottom);
     ctx.fillStyle = gradient;
     ctx.fill();
     line(last, points.length - 1, colour("forecast"), [5, 3]);
+    if (compact) return;
     tooltip.hidden = selected < 0;
     if (selected >= 0) {
         const point = points[selected];
@@ -167,7 +175,11 @@ canvas.addEventListener("pointermove", event => {
     drawChart(Math.max(0, Math.min(points.length - 1, index)));
 });
 canvas.addEventListener("pointerleave", () => drawChart());
-new ResizeObserver(() => drawChart()).observe(canvas);
+const chartObserver = new ResizeObserver(entries => {
+    for (const entry of entries) drawChart(-1, entry.target);
+});
+chartObserver.observe(canvas);
+chartObserver.observe(strip);
 
 // Draw the recorded series directly. Savings are per resource, not a daily history.
 const sparks = [...document.querySelectorAll(".spark")];
@@ -186,7 +198,7 @@ function drawSpark(spark) {
     spark.height = height * scale;
     const pen = spark.getContext("2d");
     pen.scale(scale, scale);
-    pen.fillStyle = pen.strokeStyle = colour("accent");
+    pen.fillStyle = pen.strokeStyle = colour("sky");
     if (spark.dataset.series === "saving") {
         const peak = values.reduce((a, b) => Math.max(a, b), 0);
         if (peak <= 0) return;
@@ -213,8 +225,8 @@ function drawSpark(spark) {
     pen.lineTo(width, height);
     pen.lineTo(0, height);
     const fade = pen.createLinearGradient(0, 0, 0, height);
-    fade.addColorStop(0, colour("accent") + "40");
-    fade.addColorStop(1, colour("accent") + "00");
+    fade.addColorStop(0, colour("sky") + "40");
+    fade.addColorStop(1, colour("sky") + "00");
     pen.fillStyle = fade;
     pen.fill();
 }
@@ -229,7 +241,7 @@ const ring = donut.getContext("2d");
 const centreLabel = donut.nextElementSibling.querySelector("span");
 const centreValue = donut.nextElementSibling.querySelector("strong");
 const totalLabel = centreValue.textContent;
-const palette = ["action", "accent", "sea", "aqua", "pine"];
+const palette = ["action", "slice2", "slice3", "slice4", "slice5"];
 const turn = 2 * Math.PI;
 const total = Number(document.querySelector("[data-amount]").dataset.amount);
 // Signed credits cannot be represented as positive donut slices.
@@ -241,8 +253,7 @@ const slices = services.map((item, index) => {
     end += share * turn;
     const row = rows[index];
     row.querySelector(".share").textContent = canPlot ? (share * 100).toFixed(1) + "%" : "—";
-    const paint = index < palette.length ? "var(--" + palette[index] + ")" :
-        "hsl(" + (154 + index * 13 % 42) + " 65% 46%)";
+    const paint = "var(--" + palette[index % palette.length] + ")";
     row.style.setProperty("--slice", paint);
     row.addEventListener("pointerenter", () => drawDonut(index));
     row.addEventListener("pointerleave", () => drawDonut());

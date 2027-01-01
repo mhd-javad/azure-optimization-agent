@@ -20,6 +20,29 @@ function inline(parent, line) {
     return parent;
 }
 
+// Enhance recognizable savings lines only. Preserve the original text for copy and history.
+function styleSavings(fragment) {
+    for (const line of fragment.querySelectorAll("p, li, h4")) {
+        const total = line.textContent.match(/^(.*(?:total|estimated).*?savings?(?: upper estimate)?)\s*[:—-]\s*(₹[\d,]+\.\d{2})\.?$/i);
+        if (total) {
+            line.classList.add("saving-total");
+            line.replaceChildren(total[1], element("strong", total[2]));
+            continue;
+        }
+        const row = line.textContent.match(/^([\w.-]+)\s+[—:-]\s+(.+?(?:average CPU|days since access)),\s*(₹[\d,]+\.\d{2})$/i);
+        if (!row) continue;
+        const vm = /CPU/i.test(row[2]);
+        const icon = element("span", undefined, "chip");
+        const icons = document.getElementById("resource-icons").content;
+        icon.append(icons.querySelector(vm ? ".vm" : ".storage").cloneNode(true));
+        const name = element("span");
+        const type = vm ? "Virtual Machine" : "Storage account";
+        name.append(element("strong", row[1]), element("small", type + " · " + row[2]));
+        line.classList.add("saving-resource");
+        line.replaceChildren(icon, name, element("strong", row[3], "amount"));
+    }
+}
+
 function markdown(text) {
     const fragment = document.createDocumentFragment();
     const lines = text.replaceAll("\r", "").split("\n");
@@ -84,7 +107,7 @@ const drawer = document.body.classList.contains("dashboard");
 const mode = document.getElementById("agent-mode");
 const initialMode = mode.textContent;
 const compact = matchMedia("(max-width: 820px)");
-const launchers = document.querySelectorAll("#ask-agent, #nav-chat");
+const launchers = document.querySelectorAll("#ask-agent, #nav-chat, [data-investigate]");
 
 function setTheme(dark) {
     root.dataset.theme = dark ? "dark" : "light";
@@ -122,6 +145,9 @@ if (drawer) {
     launchers.forEach(button => button.addEventListener("click", () => {
         rememberPanel(true);
         setPanel(true);
+        if (button.dataset.investigate) {
+            sendMessage(`Why did cost spike on ${button.dataset.investigate}?`);
+        }
         requestAnimationFrame(() => input.focus({preventScroll: true}));
     }));
     document.getElementById("close-chat").onclick = dismissPanel;
@@ -164,7 +190,7 @@ window.addEventListener("pageshow", event => {
 function setBusy(value) {
     busy = value;
     sendButton.disabled = value;
-    for (const button of chat.querySelectorAll("#new-chat, .thread button, .starters button, .regenerate")) {
+    for (const button of document.querySelectorAll("#new-chat, .thread button, .starters button, .regenerate, [data-investigate]")) {
         button.disabled = value;
     }
 }
@@ -246,7 +272,7 @@ function addReply(turn, animate = false) {
     const body = element("div", undefined, "reply-body");
     const content = element("div", undefined, "markdown");
     body.append(content);
-    const avatar = element("span", "A", "agent-avatar");
+    const avatar = element("span", undefined, "agent-avatar");
     avatar.setAttribute("aria-hidden", "true");
     reply.append(avatar, body);
     messages.append(reply);
@@ -254,7 +280,9 @@ function addReply(turn, animate = false) {
     const parts = [mode.textContent, ...turn.tools_used];
     if (turn.token_count != null) parts.push(turn.token_count + " tokens");
     const finish = () => {
-        content.replaceChildren(markdown(turn.content));
+        const formatted = markdown(turn.content);
+        if (turn.tools_used.includes("get_idle_resources")) styleSavings(formatted);
+        content.replaceChildren(formatted);
         body.append(element("small", parts.join(" · "), "reply-meta"));
     };
     if (!animate || matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -383,7 +411,7 @@ async function sendMessage(question) {
     setBusy(true);
     toggleHistory(false);
     const user = addUser(message);
-    input.value = "";
+    if (question === input.value) input.value = "";
     resizeInput();
     typing.hidden = false;
     status("Waiting for an answer…");
